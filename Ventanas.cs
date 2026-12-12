@@ -10,7 +10,7 @@ using System.Security.Principal;
 
 [assembly: AssemblyTitle("VR · Ventanas rápidas")]
 [assembly: AssemblyDescription("Ocultar y recuperar ventanas de Chrome, Edge y Firefox durante esta sesión")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 
 partial class Ventanas : Form {
     const string Title = "VR · Ventanas rápidas";
@@ -167,7 +167,7 @@ partial class Ventanas : Form {
     }
     string Diagnostics(){
         var sb=new StringBuilder();
-        sb.AppendLine("VR 1.4 · Windows "+Environment.OSVersion.Version);
+        sb.AppendLine("VR 1.5 · Windows "+Environment.OSVersion.Version);
         string token="Sin determinar";
         try{
             using(var user=WindowsIdentity.GetCurrent()){
@@ -188,7 +188,7 @@ partial class Ventanas : Form {
         },IntPtr.Zero);
         sb.AppendLine("Navegadores visibles reconocidos · "+(names.Count>0?string.Join(", ",names):"Ninguno"));
         sb.AppendLine();
-        sb.Append("Comprueba la ventana que necesitas con Alt + J y Alt + K. Si un atajo está ocupado, usa el menú del icono azul.");
+        sb.Append("Si falta un atajo, usa el menú de VR. Al abrir ese menú, VR vuelve a pedir solo los atajos que faltan. Un doble clic en el icono recupera todas las ventanas.");
         return sb.ToString();
     }
     void Tell(string message){
@@ -228,7 +228,7 @@ partial class Ventanas : Form {
         if(!item.Same()){hidden.Remove(item);Status();return;}
         if(!RequestState(item.H,item.Mode)){
             item.RestoreDeadline=0;
-            Tell("Windows no pudo restaurar la ventana. Reintenta con Alt + K.");
+            Tell("Windows no pudo restaurar la ventana. "+RestoreHint());
             return;
         }
         // La llamada solo encola una solicitud. Conservar la referencia hasta ver el resultado.
@@ -253,7 +253,7 @@ partial class Ventanas : Form {
                 } else if(now>=e.RestoreDeadline){
                     e.RestoreDeadline=0;
                     if(visible)hidden.Remove(e);
-                    Tell("La ventana no volvió a primer plano. Revisa la barra o pulsa Alt + K para reintentar.");
+                    Tell("La ventana no volvió a primer plano. Revisa la barra. "+RestoreHint());
                 }
             } else if(visible && e.ObservedHidden){
                 hidden.Remove(e);
@@ -323,8 +323,7 @@ partial class Ventanas : Form {
         }
         hidden.Clear();
         timer.Stop();
-        foreach(int id in ids) UnregisterHotKey(Handle,id);
-        ids.Clear();
+        UnregisterCommands();
         tray.Visible=false;
         Application.ExitThread();
     }
@@ -332,9 +331,48 @@ partial class Ventanas : Form {
         if(disposing){
             timer.Dispose();
             if(hidden.Count>0)RestoreAll();
+            UnregisterCommands();
             tray.Dispose();
         }
         base.Dispose(disposing);
+    }
+    string RestoreHint(){
+        return ids.Contains(2)?"Reintenta con Alt + K.":"Haz doble clic en el icono de VR para recuperar todo.";
+    }
+    bool TryRegister(int index){
+        try{
+#if TEST
+            if(testRegistrationError==index)throw new System.ComponentModel.Win32Exception(5);
+#endif
+            return RegisterHotKey(Handle,index+1,HotkeyModifiers,KeysList[index]);
+        }catch(ExternalException){return false;}
+        catch(System.Security.SecurityException){return false;}
+        catch(UnauthorizedAccessException){return false;}
+    }
+    List<string> RegisterPending(){
+        var unavailable=new List<string>();
+        if(stopping)return unavailable;
+        // No soltar ni registrar dos veces una combinación que ya funciona.
+        for(int i=0;i<KeysList.Length;i++){
+            if(ids.Contains(i+1))continue;
+            if(TryRegister(i)){
+                ids.Add(i+1);
+                commands[i].ShortcutKeyDisplayString=Shortcut(i);
+            } else {
+                commands[i].ShortcutKeyDisplayString=Shortcut(i)+" (no disponible)";
+                unavailable.Add(Shortcut(i));
+            }
+        }
+        return unavailable;
+    }
+    void UnregisterCommands(){
+        if(IsHandleCreated)foreach(int id in ids)UnregisterHotKey(Handle,id);
+        ids.Clear();
+    }
+    void OpenMenu(){
+        if(stopping)return;
+        RegisterPending();
+        PopulateChoices();
     }
     void StartTray(){
         Text=Title;
@@ -353,7 +391,7 @@ partial class Ventanas : Form {
         menu.Items.Add(choose);
         menu.Items.Add(release);
         release.Click+=delegate{ReleaseTarget();};
-        menu.Opening+=delegate{PopulateChoices();};
+        menu.Opening+=delegate{OpenMenu();};
         menu.Closed+=delegate{if(IsHandleCreated && !IsDisposed)BeginInvoke((MethodInvoker)delegate{if(!menu.Visible)ClearChoices();});};
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Comprobar compatibilidad…",null,delegate{
@@ -366,16 +404,7 @@ partial class Ventanas : Form {
 #if !TEST
         tray.Visible=true;
 #endif
-        var unavailable=new List<string>();
-        for(int i=0;i<KeysList.Length;i++){
-            if(RegisterHotKey(Handle,i+1,HotkeyModifiers,KeysList[i])){
-                ids.Add(i+1);
-                commands[i].ShortcutKeyDisplayString=Shortcut(i);
-            } else {
-                commands[i].ShortcutKeyDisplayString=Shortcut(i)+" (en uso)";
-                unavailable.Add(Shortcut(i));
-            }
-        }
+        var unavailable=RegisterPending();
         timer.Interval=300;
         timer.Tick+=delegate{
             if(stopping){CheckExit();return;}
@@ -383,7 +412,7 @@ partial class Ventanas : Form {
             if(target!=null)WatchTarget();
         };
         timer.Start();
-        if(unavailable.Count>0) Tell("Atajos no disponibles en este equipo. "+string.Join(", ",unavailable.ToArray())+". Usa el menú del icono azul junto al reloj.");
+        if(unavailable.Count>0) Tell("Sin registrar · "+string.Join(", ",unavailable.ToArray())+". Clic derecho en VR para reintentar o usar el menú. Doble clic para recuperar todo.");
         else Tell("Alt + J oculta la ventana activa. Alt + K la recupera. Alt + Y activa o desactiva la ocultación al minimizar esta ventana.");
     }
     [STAThread] static void Main(){

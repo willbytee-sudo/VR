@@ -1,4 +1,4 @@
-﻿# VR 1.4 · Ventanas rápidas
+﻿# VR 1.5 · Ventanas rápidas
 
 En el navegador escribe **[v.willitos.com](https://v.willitos.com)** y abre `VR.exe` desde Descargas. VR es portátil y no necesita instalación. El ejecutable no tiene firma digital. Úsalo donde esté permitido.
 
@@ -12,7 +12,9 @@ Por ejemplo, si tienes una ventana normal y una privada, pulsa **Alt + Y** en la
 
 Solo puedes elegir una ventana a la vez. Si pulsas **Alt + Y** en otra, la selección se traslada. Si cierras la ventana elegida o sales de VR, la selección se borra. Cada ventana incluye todas sus pestañas. Para separar una, arrástrala fuera de la barra de pestañas.
 
-Haz doble clic en el icono turquesa junto al reloj para recuperar todas las ventanas. Con el clic derecho puedes usar los controles, consultar la compatibilidad y salir recuperando las ventanas. No finalices el proceso a la fuerza mientras tengas ventanas ocultas.
+**Si falla un atajo**, los demás siguen disponibles. Haz clic derecho en el icono de VR junto al reloj. Al abrir el menú, VR vuelve a solicitar solo las combinaciones que faltan. También puedes usar las tres funciones con el ratón.
+
+**Si no puedes recuperar una ventana**, haz doble clic en el icono de VR para recuperarlas todas. Para terminar, elige **Recuperar todo y salir** en el menú. Evita forzar el cierre si hay ventanas ocultas. VR no borra descargas ni modifica el historial.
 
 ### Desde CMD
 

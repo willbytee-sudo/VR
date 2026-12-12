@@ -29,6 +29,62 @@ partial class Ventanas {
     }
     [DllImport(U)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     static bool testDelay, testDeny;
+    static int testRegistrationError=-1;
+    static void CheckConflicts(IntPtr a,IntPtr b){
+        // Cada bit reserva J, K o Y en una ventana distinta antes de iniciar VR.
+        for(int mask=0;mask<8;mask++){
+            string label="mask "+mask+" ";
+            testForeground=a;
+            try{
+                for(int i=0;i<3;i++)if((mask & (1<<i))!=0)
+                    Check(label+"reserve "+KeysList[i],RegisterHotKey(b,101+i,HotkeyModifiers,KeysList[i]));
+                using(var app=new Ventanas()){
+                    app.StartTray();
+                    app.OpenMenu();
+                    for(int i=0;i<3;i++){
+                        bool free=(mask & (1<<i))==0;
+                        Check(label+"key "+KeysList[i],app.ids.Contains(i+1)==free
+                            && (app.commands[i].ShortcutKeyDisplayString==Shortcut(i))==free);
+                    }
+                    PostMessage(app.Handle,0x312,new IntPtr(3),IntPtr.Zero);Pump(70);
+                    Check(label+"Y independent",(app.target!=null)==((mask & 4)==0));
+                    if(app.target!=null)app.ReleaseTarget();
+                    PostMessage(app.Handle,0x312,new IntPtr(1),IntPtr.Zero);Pump(120);
+                    Check(label+"J independent",(!IsWindowVisible(a))==((mask & 1)==0) && IsWindowVisible(b));
+                    if((mask & 1)!=0){
+                        app.manual.DropDownItems[0].PerformClick();Pump(120);
+                    }
+                    Check(label+"one hidden",app.hidden.Count==1 && IsWindowVisible(a)!=IsWindowVisible(b));
+                    PostMessage(app.Handle,0x312,new IntPtr(2),IntPtr.Zero);Pump(140);app.RefreshList();
+                    Check(label+"K independent",(app.hidden.Count==0)==((mask & 2)==0));
+                    if((mask & 2)!=0){
+                        Check(label+"mouse hint",app.RestoreHint().Contains("doble clic"));
+                        app.commands[1].PerformClick();Pump(140);app.RefreshList();
+                    }
+                    Check(label+"both accessible",IsWindowVisible(a)&&IsWindowVisible(b)&&app.hidden.Count==0);
+                    for(int i=0;i<3;i++)if((mask & (1<<i))!=0)
+                        Check(label+"release "+KeysList[i],UnregisterHotKey(b,101+i));
+                    app.OpenMenu();app.OpenMenu();
+                    Check(label+"recovered without duplicates",app.ids.Count==3 && app.ids.Contains(1)
+                        && app.ids.Contains(2) && app.ids.Contains(3) && app.RegisterPending().Count==0);
+                    app.ClearChoices();
+                }
+            }finally{
+                for(int i=0;i<3;i++)if((mask & (1<<i))!=0)UnregisterHotKey(b,101+i);
+            }
+        }
+        for(int i=0;i<3;i++){
+            using(var app=new Ventanas()){
+                testRegistrationError=i;
+                try{app.StartTray();}finally{testRegistrationError=-1;}
+                Check("isolated registration error "+KeysList[i],app.ids.Count==2 && !app.ids.Contains(i+1));
+                app.OpenMenu();
+                Check("retry after error "+KeysList[i],app.ids.Count==3);
+                app.ClearChoices();
+            }
+        }
+        testForeground=IntPtr.Zero;
+    }
     internal static void Verify(){
         using(var who=WindowsIdentity.GetCurrent()){
             Console.WriteLine("Elevated={0}; Guest={1}; pointer={2} bits",
@@ -46,12 +102,13 @@ partial class Ventanas {
         // Evitar heredar el estado de visibilidad del lanzador en la primera ventana de prueba.
         ShowWindowAsync(a,4);ShowWindowAsync(b,4);Pump(120);
         Check("created",IsWindowVisible(a)&&IsWindowVisible(b));
+        CheckConflicts(a,b);
         // Reservar dos combinaciones en la propia prueba para simular conflictos.
         Check("reserve J",RegisterHotKey(a,91,HotkeyModifiers,'J'));
         Check("reserve K",RegisterHotKey(a,92,HotkeyModifiers,'K'));
         using(var limited=new Ventanas()){
             limited.StartTray();
-            Check("reports busy keys",limited.ids.Count==1 && limited.Diagnostics().Contains("Alt + J") && limited.Diagnostics().Contains("Alt + K"));
+            Check("reports busy keys",limited.ids.Count==1 && limited.Diagnostics().Contains("No disponible · Alt + J") && limited.Diagnostics().Contains("No disponible · Alt + K"));
             limited.PopulateChoices();
             Check("manual menu",limited.manual.DropDownItems.Count==2);
             limited.manual.DropDownItems[0].PerformClick();Pump(400);
@@ -59,7 +116,6 @@ partial class Ventanas {
             limited.commands[1].PerformClick();Pump(450);
             Check("manual restores without hotkey",IsWindowVisible(a)&&IsWindowVisible(b)&&limited.hidden.Count==0);
             limited.ClearChoices();
-            foreach(int id in limited.ids)UnregisterHotKey(limited.Handle,id);
         }
         UnregisterHotKey(a,91);UnregisterHotKey(a,92);
         using(var app=new Ventanas()){
