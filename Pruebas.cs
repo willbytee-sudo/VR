@@ -27,7 +27,7 @@ partial class Ventanas {
     static IntPtr NewWindow(IntPtr mod){
         return CreateWindowEx(0x08000000,"Chrome_WidgetWin_1","Prueba local",0x10CF0000,-31000,-31000,200,160,IntPtr.Zero,IntPtr.Zero,mod,IntPtr.Zero);
     }
-    bool testAnswer;
+    [DllImport(U)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     static bool testDelay, testDeny;
     internal static void Verify(){
         using(var who=WindowsIdentity.GetCurrent()){
@@ -51,7 +51,7 @@ partial class Ventanas {
         Check("reserve K",RegisterHotKey(a,92,HotkeyModifiers,'K'));
         using(var limited=new Ventanas()){
             limited.StartTray();
-            Check("reports busy keys",limited.ids.Count==6 && limited.Diagnostics().Contains("Alt + J") && limited.Diagnostics().Contains("Alt + K"));
+            Check("reports busy keys",limited.ids.Count==1 && limited.Diagnostics().Contains("Alt + J") && limited.Diagnostics().Contains("Alt + K"));
             limited.PopulateChoices();
             Check("manual menu",limited.manual.DropDownItems.Count==2);
             limited.manual.DropDownItems[0].PerformClick();Pump(400);
@@ -65,10 +65,10 @@ partial class Ventanas {
         using(var app=new Ventanas()){
             app.StartTray();
             Pump(100);
-            Check("registered", app.ids.Count==8);
+            Check("registered", app.ids.Count==3);
             Check("Alt only, no repeat",HotkeyModifiers==0x4001);
-            Check("key map",KeysList=="JKILUOYG");
-            Check("global off at start",!app.globalMode.Checked);
+            Check("key map",KeysList=="JKY");
+            Check("no window selected on start",app.target==null);
             for(int i=0;i<KeysList.Length;i++)
                 Check("tray "+Shortcut(i),app.commands[i].ShortcutKeyDisplayString==Shortcut(i));
             int pid;
@@ -82,7 +82,7 @@ partial class Ventanas {
             Check("delayed restore retained",app.hidden.Count==1 && !IsWindowVisible(a));
             app.hidden[0].RestoreDeadline=1;app.RefreshList();
             Check("restore timeout can retry",app.hidden.Count==1 && app.hidden[0].RestoreDeadline==0);
-            testDelay=false;app.ActionFor(3);Pump(450);
+            testDelay=false;app.RestoreAll();Pump(450);
             Check("restore after retry",IsWindowVisible(a)&&app.hidden.Count==0);
             testDelay=true;app.HideOne(a);app.hidden[0].Time=-3000;app.RefreshList();
             testDelay=false;app.RefreshList();
@@ -91,7 +91,7 @@ partial class Ventanas {
             Check("hidden",!IsWindowVisible(a)&&!IsWindowVisible(b)&&app.hidden.Count==2);
             PostMessage(app.Handle,0x312,new IntPtr(2),IntPtr.Zero);Pump(250);
             Check("last",!IsWindowVisible(a)&&IsWindowVisible(b)&&app.hidden.Count==1);
-            PostMessage(app.Handle,0x312,new IntPtr(4),IntPtr.Zero);Pump(250);
+            app.RestoreAll();Pump(450);
             Check("all",IsWindowVisible(a)&&IsWindowVisible(b)&&app.hidden.Count==0);
             app.PopulateChoices();
             Check("menu detects both browser windows",app.choose.DropDownItems.Count==2);
@@ -101,28 +101,11 @@ partial class Ventanas {
             app.ChooseWindow(a);Pump(400);
             Check("skip already minimized",IsWindowVisible(a));
             app.ChooseWindow(a);
-            Check("unpin",app.target==null&&!app.auto.Checked);
-            PostMessage(app.Handle,0x312,new IntPtr(8),IntPtr.Zero);Pump(500);
-            Check("global skips old minimized",app.globalMode.Checked && IsWindowVisible(a));
-            ShowWindowAsync(b,6);Pump(700);
-            Check("global affects just newly minimized B",IsWindowVisible(a)&&!IsWindowVisible(b)&&app.hidden.Count==1);
-            app.ActionFor(1);Pump(700);
-            Check("global restore B",IsWindowVisible(b)&&!IsIconic(b)&&app.hidden.Count==0);
-            ShowWindowAsync(a,9);Pump(650);
-            ShowWindowAsync(a,6);Pump(700);
-            Check("global newly minimized A",!IsWindowVisible(a)&&IsWindowVisible(b));
-            ShowWindowAsync(b,6);Pump(700);
-            Check("global both separately",app.hidden.Count==2 && !IsWindowVisible(a) && !IsWindowVisible(b));
-            app.ActionFor(3);Pump(800);
-            Check("global restore all",app.hidden.Count==0&&IsWindowVisible(a)&&IsWindowVisible(b));
-            app.globalMode.PerformClick();
-            Check("global off by menu",!app.globalMode.Checked && app.target==null);
-            app.globalMode.PerformClick();
-            ShowWindowAsync(a,9);Pump(300);
+            Check("unpin",app.target==null);
+            ShowWindowAsync(a,9);Pump(400);
             testForeground=b;
-            PostMessage(app.Handle,0x312,new IntPtr(7),IntPtr.Zero);Pump(150);
-            Check("select B",app.target.H==b && app.auto.Checked);
-            Check("Y replaces global",!app.globalMode.Checked);
+            PostMessage(app.Handle,0x312,new IntPtr(3),IntPtr.Zero);Pump(150);
+            Check("select B",app.target!=null && app.target.H==b);
             testForeground=a;
             PostMessage(app.Handle,0x312,new IntPtr(1),IntPtr.Zero);Pump(350);
             Check("J hides focused A, not selected B",!IsWindowVisible(a) && IsWindowVisible(b) && app.hidden.Count==1);
@@ -133,28 +116,35 @@ partial class Ventanas {
             Check("unrelated foreground cannot hide browsers",IsWindowVisible(a)&&IsWindowVisible(b)&&app.hidden.Count==0);
             ShowWindowAsync(a,6);Pump(550);
             Check("minimize other",IsWindowVisible(a)&&IsIconic(a)&&app.hidden.Count==0);
-            PostMessage(app.Handle,0x312,new IntPtr(5),IntPtr.Zero);Pump(500);
-            Check("auto off",!app.auto.Checked && app.target.H==b);
-            app.ActionFor(4);
+            testForeground=b;
+            app.ActionFor(2);
+            Check("Y releases B",app.target==null);
+            ShowWindowAsync(b,6);Pump(600);
+            Check("B stays minimized when released",IsIconic(b)&&IsWindowVisible(b));
+            ShowWindowAsync(b,9);Pump(400);
+            app.ActionFor(2);
             ShowWindowAsync(b,6);Pump(800);
             Check("auto",IsWindowVisible(a)&&!IsWindowVisible(b)&&app.hidden.Count==1);
             Check("only selected window",app.target.H==b);
             app.ActionFor(1);Pump(600);
             Check("auto restore",IsWindowVisible(b)&&!IsIconic(b));
-            app.ActionFor(4);
-            testForeground=b;
-            app.ActionFor(0);Pump(250);
-            Check("J after changing focus to B",!IsWindowVisible(b)&&IsWindowVisible(a));
-            app.testAnswer=false;app.ActionFor(2);Pump(100);
-            Check("cancel",app.hidden.Count==1 && !IsWindowVisible(b));
-            app.testAnswer=true;app.ActionFor(2);Pump(700);
-            Check("close",app.hidden.Count==0&&!IsWindowVisible(b)&&app.target==null&&!app.auto.Checked);
-            app.HideOne(a);Pump(120);
-            PostMessage(app.Handle,0x312,new IntPtr(6),IntPtr.Zero);Pump(450);
-            Console.WriteLine("Exit status: visible={0}, remaining={1}, stopping={2}, valid={3}",IsWindowVisible(a),app.hidden.Count,app.stopping,GetWindowThreadProcessId(a,out pid)!=0);
-            Check("exit",IsWindowVisible(a)&&app.hidden.Count==0&&app.ids.Count==0);
+            testForeground=a;app.ActionFor(2);
+            Check("Y transfers to A",app.target!=null && app.target.H==a);
+            ShowWindowAsync(b,6);Pump(600);
+            Check("B stays visible after switching",IsWindowVisible(b)&&IsIconic(b));
+            ShowWindowAsync(b,9);Pump(450);
+            DestroyWindow(a);Pump(550);
+            Check("closing A clears the selection",app.target==null);
+            ShowWindowAsync(b,6);Pump(600);
+            Check("no selection affects B",IsWindowVisible(b)&&IsIconic(b));
+            ShowWindowAsync(b,9);Pump(350);
+            testForeground=b;app.ActionFor(0);Pump(450);
+            Check("J after changing focus to B",!IsWindowVisible(b));
+            app.Finish();Pump(500);
+            Console.WriteLine("Exit status: visible={0}, remaining={1}, stopping={2}, valid={3}",IsWindowVisible(b),app.hidden.Count,app.stopping,GetWindowThreadProcessId(b,out pid)!=0);
+            Check("exit",IsWindowVisible(b)&&app.hidden.Count==0&&app.ids.Count==0);
         }
-        DestroyWindow(a);DestroyWindow(b);GC.KeepAlive(wc);
+        DestroyWindow(b);GC.KeepAlive(wc);
     }
 }
 class Tests{

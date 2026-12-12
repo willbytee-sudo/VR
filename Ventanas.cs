@@ -10,7 +10,7 @@ using System.Security.Principal;
 
 [assembly: AssemblyTitle("VR · Ventanas rápidas")]
 [assembly: AssemblyDescription("Ocultar y recuperar ventanas de Chrome, Edge y Firefox durante esta sesión")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 partial class Ventanas : Form {
     const string Title = "VR · Ventanas rápidas";
@@ -32,7 +32,6 @@ partial class Ventanas : Form {
     [DllImport(U)] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
     [DllImport(U,CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int cap);
     [DllImport(U,CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int cap);
-    [DllImport(U)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     delegate bool WindowCallback(IntPtr h, IntPtr p);
     [DllImport(U)] static extern bool EnumWindows(WindowCallback cb, IntPtr arg);
 
@@ -41,7 +40,6 @@ partial class Ventanas : Form {
         public int Pid;
         public int Mode;
         public long Time;
-        public long CloseAt;
         public bool ObservedHidden;
         public long RestoreDeadline;
         public bool Focus;
@@ -51,32 +49,21 @@ partial class Ventanas : Form {
     readonly List<Entry> hidden=new List<Entry>();
     Entry target;
     bool wasMinimized;
-    readonly ToolStripMenuItem choose=new ToolStripMenuItem("Elegir ventana para minimizar");
+    readonly ToolStripMenuItem choose=new ToolStripMenuItem("Ocultar al minimizar");
     readonly ToolStripMenuItem manual=new ToolStripMenuItem("Ocultar una ventana…");
-    readonly ToolStripMenuItem release=new ToolStripMenuItem("Quitar selección y minimizar normalmente");
+    readonly ToolStripMenuItem release=new ToolStripMenuItem("Volver a minimizar normalmente");
     readonly NotifyIcon tray=new NotifyIcon();
     readonly Timer timer=new Timer();
-    readonly ToolStripMenuItem auto=new ToolStripMenuItem("Ocultar la elegida al minimizar");
-    readonly ToolStripMenuItem globalMode=new ToolStripMenuItem("Ocultar al minimizar · todos los navegadores");
-    HashSet<IntPtr> alreadyMinimized=new HashSet<IntPtr>();
     readonly ToolStripMenuItem count=new ToolStripMenuItem();
     readonly List<int> ids=new List<int>();
-    bool asking, stopping;
+    bool stopping;
     long exitDeadline;
     Entry[] onExit;
     // Los índices se corresponden con ActionFor. Se usa Alt izquierdo y una letra.
-    const string KeysList="JKILUOYG";
+    const string KeysList="JKY";
     const uint HotkeyModifiers=0x4001; // MOD_NOREPEAT | MOD_ALT
     readonly ToolStripMenuItem[] commands=new ToolStripMenuItem[KeysList.Length];
     static string Shortcut(int index) {return "Alt + "+KeysList[index];}
-    void AddCommand(ContextMenuStrip menu,int index,string label){
-        var item=new ToolStripMenuItem(label);
-        commands[index]=item;
-        menu.Items.Add(item);
-        if(index==0) item.Enabled=false;
-        else item.Click+=delegate {ActionFor(index);};
-    }
-
     static bool Browser(IntPtr h,out int pid){
         pid=0;
         if(h==IntPtr.Zero || GetWindow(h,4)!=IntPtr.Zero) return false;
@@ -113,7 +100,6 @@ partial class Ventanas : Form {
     }
     void ReleaseTarget(){
         target=null;
-        auto.Checked=false;
         wasMinimized=false;
         Status();
     }
@@ -128,18 +114,15 @@ partial class Ventanas : Form {
         RefreshList();
         if(TargetValid() && h==target.H){
             ReleaseTarget();
-            Tell("Minimizado normal para todas las ventanas.");
+            Tell("Esta ventana volverá a minimizarse normalmente.");
             return;
         }
         if(!IsWindowVisible(h) || !Browser(h,out pid)){
             Tell("Selecciona la ventana de Chrome, Edge o Firefox que quieres ocultar al minimizar y pulsa Alt + Y.");
             return;
         }
-        globalMode.Checked=false;
-        alreadyMinimized.Clear();
         target=new Entry{H=h,Pid=pid};
         wasMinimized=IsIconic(h);
-        auto.Checked=true;
         Status();
         Tell("Solo esta ventana de "+BrowserName(pid)+" se ocultará al minimizar. Repite Alt + Y en ella para desactivarlo.");
     }
@@ -159,13 +142,13 @@ partial class Ventanas : Form {
             option.Checked=target!=null && target.H==h;
             option.Click+=delegate{
                 int current;
-                if(Browser(h,out current) && current==pid)ChooseWindow(h);
+                if(!stopping && Browser(h,out current) && current==pid)ChooseWindow(h);
             };
             choose.DropDownItems.Add(option);
             var action=new ToolStripMenuItem(description);
             action.Click+=delegate{
                 int current;
-                if(!asking && !stopping && Browser(h,out current) && current==pid)HideOne(h);
+                if(!stopping && Browser(h,out current) && current==pid)HideOne(h);
             };
             manual.DropDownItems.Add(action);
             return true;
@@ -184,7 +167,7 @@ partial class Ventanas : Form {
     }
     string Diagnostics(){
         var sb=new StringBuilder();
-        sb.AppendLine("VR 1.3 · Windows "+Environment.OSVersion.Version);
+        sb.AppendLine("VR 1.4 · Windows "+Environment.OSVersion.Version);
         string token="Sin determinar";
         try{
             using(var user=WindowsIdentity.GetCurrent()){
@@ -218,11 +201,10 @@ partial class Ventanas : Form {
     }
     void Status(){
         count.Text="Ventanas ocultas ("+hidden.Count+")";
-        string scope=globalMode.Checked?"Auto global":target==null || !auto.Checked?"Manual":"Auto en "+BrowserName(target.Pid);
-        tray.Text=Title+"  ·  "+scope+"  ·  "+hidden.Count+" ocultas";
+        string scope=target==null?"Minimizado normal":"Al minimizar · "+BrowserName(target.Pid);
+        tray.Text="VR · "+scope+" · "+hidden.Count+" ocultas";
         release.Visible=target!=null;
-        choose.Text=target==null?"Elegir ventana para minimizar":"Cambiar selección · "+BrowserName(target.Pid);
-        auto.Enabled=target!=null;
+        choose.Text=target==null?"Ocultar al minimizar":"Ocultar al minimizar · "+BrowserName(target.Pid);
     }
     void HideOne(IntPtr h){
         if(hidden.Exists(e=>e.H==h))return;
@@ -244,10 +226,9 @@ partial class Ventanas : Form {
     }
     void ShowOne(Entry item,bool focus){
         if(!item.Same()){hidden.Remove(item);Status();return;}
-        item.CloseAt=0;
         if(!RequestState(item.H,item.Mode)){
             item.RestoreDeadline=0;
-            Tell("Windows no pudo restaurar la ventana. Reintenta con Alt + L.");
+            Tell("Windows no pudo restaurar la ventana. Reintenta con Alt + K.");
             return;
         }
         // La llamada solo encola una solicitud. Conservar la referencia hasta ver el resultado.
@@ -272,7 +253,7 @@ partial class Ventanas : Form {
                 } else if(now>=e.RestoreDeadline){
                     e.RestoreDeadline=0;
                     if(visible)hidden.Remove(e);
-                    Tell("La ventana no volvió a primer plano. Revisa la barra o pulsa Alt + L para reintentar.");
+                    Tell("La ventana no volvió a primer plano. Revisa la barra o pulsa Alt + K para reintentar.");
                 }
             } else if(visible && e.ObservedHidden){
                 hidden.Remove(e);
@@ -281,79 +262,30 @@ partial class Ventanas : Form {
                 Tell("El navegador no confirmó la acción. VR intentará mantener visible la ventana.");
                 e.Time=now;
                 ShowOne(e,false);
-            } else if(e.CloseAt>0 && now>=e.CloseAt)ShowOne(e,true);
+            }
         }
         if(before!=hidden.Count) Status();
     }
     void WatchTarget(){
-        if(!TargetValid() || !auto.Checked)return;
+        if(!TargetValid())return;
         IntPtr h=target.H;
         if(!IsWindowVisible(h))return;
         bool minimized=IsIconic(h);
         if(minimized && !wasMinimized)HideOne(h);
         wasMinimized=minimized;
     }
-    void ToggleGlobal(){
-        if(asking || stopping)return;
-        bool enable=!globalMode.Checked;
-        ReleaseTarget();
-        globalMode.Checked=enable;
-        alreadyMinimized.Clear();
-        if(enable)WatchAll(true);
-        Status();
-        Tell(enable?"Al minimizar una ventana de Chrome, Edge o Firefox se ocultará solo esa ventana. Repite Alt + G para desactivar.":"Minimizado normal para todas las ventanas.");
-    }
-    void WatchAll(bool initial){
-        var current=new HashSet<IntPtr>();
-        EnumWindows(delegate(IntPtr h,IntPtr unused){
-            if(!IsWindowVisible(h) || !IsIconic(h))return true;
-            current.Add(h);
-            if(initial || alreadyMinimized.Contains(h))return true;
-            int pid;
-            if(Browser(h,out pid) && IsIconic(h))HideOne(h);
-            return true;
-        },IntPtr.Zero);
-        alreadyMinimized=current;
-    }
     void ActionFor(int index){
-        if(asking || stopping) return;
-        // Capturar el foco al recibir el atajo. La selección solo afecta al botón de minimizar.
+        if(stopping)return;
         IntPtr current=GetForegroundWindow();
         RefreshList();
-        if(index==7){ToggleGlobal();return;}
-        if(index==6){ChooseWindow(current);return;}
-        if(index==0){HideOne(current);return;}
-        if(index==4){
-            if(globalMode.Checked){ToggleGlobal();return;}
-            if(!TargetValid()){ChooseWindow(current);return;}
-            auto.Checked=!auto.Checked;
-            Tell(auto.Checked?"Solo la ventana elegida se ocultará al minimizar.":"Minimizado normal. La ventana sigue fijada.");
-            return;
+        switch(index){
+            case 0: HideOne(current); break;
+            case 1:
+                if(hidden.Count==0) Tell("No hay ventanas ocultas.");
+                else ShowOne(hidden[hidden.Count-1],true);
+                break;
+            case 2: ChooseWindow(current); break;
         }
-        if(index==5){Finish();return;}
-        if(hidden.Count==0){Tell("No hay ventanas ocultas.");return;}
-        Entry last=hidden[hidden.Count-1];
-        if(index==1) ShowOne(last,true);
-        if(index==3) RestoreAll();
-        if(index!=2 || !last.Same() || last.RestoreDeadline>0 || last.CloseAt>0 || IsWindowVisible(last.H)) return;
-        asking=true;
-        try{
-            string app=BrowserName(last.Pid);
-            if(ConfirmClose(app) && hidden.Contains(last) && last.Same() && !IsWindowVisible(last.H)){
-                if(PostMessage(last.H,0x10,IntPtr.Zero,IntPtr.Zero)) last.CloseAt=clock.ElapsedMilliseconds+1500;
-                else {
-                    Tell("El navegador no aceptó la solicitud de cierre. VR intentará restaurar la ventana.");
-                    ShowOne(last,true);
-                }
-            }
-        } finally{asking=false;}
-    }
-    bool ConfirmClose(string app){
-#if TEST
-        return testAnswer;
-#else
-        return MessageBox.Show("¿Cerrar la última ventana oculta de "+app+" con todas sus pestañas? Podrías perder cambios sin guardar.", Title, MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
-#endif
     }
     protected override void WndProc(ref Message msg){
         if(msg.Msg==0x312){
@@ -366,10 +298,8 @@ partial class Ventanas : Form {
     }
     protected override void SetVisibleCore(bool value){base.SetVisibleCore(false);}
     void Finish(){
-        if(stopping || asking) return;
+        if(stopping) return;
         stopping=true;
-        globalMode.Checked=false;
-        auto.Checked=false;
         // ShowWindowAsync solo encola el cambio. No salir hasta que se haya aplicado.
         onExit=hidden.ToArray();
         exitDeadline=clock.ElapsedMilliseconds+2000;
@@ -388,7 +318,7 @@ partial class Ventanas : Form {
             hidden.Clear();
             hidden.AddRange(pending);
             Status();
-            Tell("Alguna ventana no responde. VR sigue abierto. Pulsa Alt + L para recuperarla.");
+            Tell("Alguna ventana no responde. VR sigue abierto. Haz doble clic en el icono de VR para reintentar.");
             return;
         }
         hidden.Clear();
@@ -415,33 +345,23 @@ partial class Ventanas : Form {
         count.Enabled=false;
         menu.Items.Add(count);
         menu.Items.Add(new ToolStripSeparator());
-        commands[6]=choose;
+        commands[0]=manual;
+        commands[1]=new ToolStripMenuItem("Recuperar la última",null,delegate{ActionFor(1);});
+        commands[2]=choose;
+        menu.Items.Add(manual);
+        menu.Items.Add(commands[1]);
         menu.Items.Add(choose);
         menu.Items.Add(release);
         release.Click+=delegate{ReleaseTarget();};
         menu.Opening+=delegate{PopulateChoices();};
         menu.Closed+=delegate{if(IsHandleCreated && !IsDisposed)BeginInvoke((MethodInvoker)delegate{if(!menu.Visible)ClearChoices();});};
         menu.Items.Add(new ToolStripSeparator());
-        AddCommand(menu,0,"Ocultar la ventana activa");
-        menu.Items.Add(manual);
-        AddCommand(menu,1,"Recuperar la última");
-        AddCommand(menu,3,"Recuperar todas");
-        menu.Items.Add(new ToolStripSeparator());
-        commands[4]=auto;
-        menu.Items.Add(auto);
-        auto.CheckOnClick=true;
-        auto.CheckedChanged+=delegate{wasMinimized=target!=null && IsIconic(target.H);Status();};
-        commands[7]=globalMode;
-        menu.Items.Add(globalMode);
-        globalMode.Click+=delegate{ToggleGlobal();};
-        AddCommand(menu,2,"Cerrar la última…");
-        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Comprobar compatibilidad…",null,delegate{
             MessageBox.Show(Diagnostics(),Title,MessageBoxButtons.OK,MessageBoxIcon.Information);
         });
-        AddCommand(menu,5,"Restaurar todas y salir");
+        menu.Items.Add("Recuperar todo y salir",null,delegate{Finish();});
         tray.ContextMenuStrip=menu;
-        tray.MouseDoubleClick+=delegate(object sender,MouseEventArgs ev){if(ev.Button==MouseButtons.Left) ActionFor(3);};
+        tray.MouseDoubleClick+=delegate(object sender,MouseEventArgs ev){if(ev.Button==MouseButtons.Left && !stopping) RestoreAll();};
         Status();
 #if !TEST
         tray.Visible=true;
@@ -459,19 +379,17 @@ partial class Ventanas : Form {
         timer.Interval=300;
         timer.Tick+=delegate{
             if(stopping){CheckExit();return;}
-            if(asking)return;
             if(hidden.Count>0)RefreshList();
-            if(globalMode.Checked)WatchAll(false);
-            else if(target!=null)WatchTarget();
+            if(target!=null)WatchTarget();
         };
         timer.Start();
         if(unavailable.Count>0) Tell("Atajos no disponibles en este equipo. "+string.Join(", ",unavailable.ToArray())+". Usa el menú del icono azul junto al reloj.");
-        else Tell("Alt + J oculta la ventana activa. Alt + K la recupera. Alt + Y configura el botón de minimizar solo en la ventana actual.");
+        else Tell("Alt + J oculta la ventana activa. Alt + K la recupera. Alt + Y activa o desactiva la ocultación al minimizar esta ventana.");
     }
     [STAThread] static void Main(){
         bool first;
         using(var mutex=new System.Threading.Mutex(true,@"Local\VentanasRapidas_4724",out first)){
-            if(!first){MessageBox.Show("Ya está en ejecución. Pulsa Alt + L para recuperar todas las ventanas. Haz clic derecho en el icono azul junto al reloj para ver las opciones.",Title);return;}
+            if(!first){MessageBox.Show("Ya está en ejecución. Haz doble clic en el icono azul para recuperar todas las ventanas. Haz clic derecho en el icono azul junto al reloj para ver las opciones.",Title);return;}
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             using(var app=new Ventanas()){
