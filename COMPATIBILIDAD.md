@@ -1,4 +1,4 @@
-﻿# Revisión de compatibilidad · VR 1.5
+﻿# Revisión de compatibilidad · VR 1.6
 
 La versión distribuida es un ejecutable de escritorio x86 de .NET Framework. El manifiesto incorpora `asInvoker` y `uiAccess="false"`. VR usa los permisos del usuario que lo abre. No se registra al iniciar Windows ni necesita acceso a Internet para funcionar.
 
@@ -8,10 +8,12 @@ La versión distribuida es un ejecutable de escritorio x86 de .NET Framework. El
 | --- | --- |
 | Sesión real de Windows 11 Pro, compilación 26300.10251, x64 | Arranque sin elevación. La cuenta no era de invitado. |
 | Compilación del programa con referencias oficiales de .NET Framework 4.6 y 4.8.1 | Ambas compilaciones finalizaron sin errores ni advertencias. Es una revisión de las API disponibles. |
-| Proceso de prueba x86, en Windows 11 x64 | 155 de 155 comprobaciones correctas. |
-| Proceso de prueba x64, en el mismo equipo | 155 de 155 comprobaciones correctas. |
+| Proceso de prueba x86, en Windows 11 x64 | 193 de 193 comprobaciones correctas. |
+| Proceso de prueba x64, en el mismo equipo | 193 de 193 comprobaciones correctas. |
 | Conflictos de teclado | Se probaron las ocho combinaciones posibles de Alt + J, Alt + K y Alt + Y libres u ocupados. Con Alt + Y reservado se comprobó que Alt + J y Alt + K seguían funcionando. Con los tres reservados se recuperó la ventana desde el menú. |
 | Reintentos | Tras liberar los atajos, al abrir el menú se registraron los que faltaban. Se simuló además una excepción de Windows al registrar cada uno por separado. Los otros dos se registraron en cada caso. |
+| Menú de VR | Se verificaron el orden y el texto de las tres primeras filas, el aviso junto a cada atajo ocupado y su desaparición al liberarlo. También se revisó una imagen del menú de Windows Forms en estado normal, con selección y con conflicto. |
+| Alt + Y | La prueba contó las solicitudes de notificación de VR. No hubo ninguna al activar la opción, desactivarla, transferir la selección o pulsar el atajo fuera de un navegador. La marca de selección apareció y se quitó en el menú. Los avisos de inicio y de errores de recuperación siguen disponibles. |
 | Selección | Con dos ventanas del mismo proceso se comprobó que la selección no se aplica a ambas, se puede cambiar de ventana y se borra al cerrarla. |
 | Fallos | Se simularon solicitudes rechazadas y demoradas para verificar que se puede volver a intentar la recuperación. |
 | Detección de una ventana real de Edge | El filtro de la aplicación reconoció la ventana presente en la sesión. |

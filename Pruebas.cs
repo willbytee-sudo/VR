@@ -29,6 +29,7 @@ partial class Ventanas {
     }
     [DllImport(U)] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
     static bool testDelay, testDeny;
+    static int testNotices;
     static int testRegistrationError=-1;
     static void CheckConflicts(IntPtr a,IntPtr b){
         // Cada bit reserva J, K o Y en una ventana distinta antes de iniciar VR.
@@ -43,8 +44,11 @@ partial class Ventanas {
                     app.OpenMenu();
                     for(int i=0;i<3;i++){
                         bool free=(mask & (1<<i))==0;
+                        var row=app.commands[i];
                         Check(label+"key "+KeysList[i],app.ids.Contains(i+1)==free
-                            && (app.commands[i].ShortcutKeyDisplayString==Shortcut(i))==free);
+                            && row.Text.StartsWith(Shortcut(i)) && row.Text.Contains("atajo no disponible")==!free);
+                        Check(label+"command on first level "+KeysList[i],
+                            app.tray.ContextMenuStrip.Items[i]==row && row.Available && row.Enabled && !row.ShowShortcutKeys);
                     }
                     PostMessage(app.Handle,0x312,new IntPtr(3),IntPtr.Zero);Pump(70);
                     Check(label+"Y independent",(app.target!=null)==((mask & 4)==0));
@@ -67,6 +71,8 @@ partial class Ventanas {
                     app.OpenMenu();app.OpenMenu();
                     Check(label+"recovered without duplicates",app.ids.Count==3 && app.ids.Contains(1)
                         && app.ids.Contains(2) && app.ids.Contains(3) && app.RegisterPending().Count==0);
+                    Check(label+"menu updated after retry",Array.TrueForAll(app.commands,
+                        row=>!row.Text.Contains("no disponible")));
                     app.ClearChoices();
                 }
             }finally{
@@ -125,8 +131,10 @@ partial class Ventanas {
             Check("Alt only, no repeat",HotkeyModifiers==0x4001);
             Check("key map",KeysList=="JKY");
             Check("no window selected on start",app.target==null);
+            string[] labels={"Ocultar ventana activa","Recuperar última ventana","Ocultar al minimizar"};
             for(int i=0;i<KeysList.Length;i++)
-                Check("tray "+Shortcut(i),app.commands[i].ShortcutKeyDisplayString==Shortcut(i));
+                Check("tray "+Shortcut(i),app.commands[i].Text.StartsWith(Shortcut(i)) &&
+                    app.commands[i].Text.Substring(Shortcut(i).Length).Trim()==labels[i]);
             int pid;
             Check("filter",Browser(a,out pid) && !Browser(app.Handle,out pid));
             testDeny=true;app.HideOne(a);
@@ -159,9 +167,16 @@ partial class Ventanas {
             app.ChooseWindow(a);
             Check("unpin",app.target==null);
             ShowWindowAsync(a,9);Pump(400);
+            int beforeY=testNotices;
+            testForeground=app.Handle;
+            PostMessage(app.Handle,0x312,new IntPtr(3),IntPtr.Zero);Pump(100);
+            Check("Y outside a browser is silent",app.target==null && testNotices==beforeY);
             testForeground=b;
             PostMessage(app.Handle,0x312,new IntPtr(3),IntPtr.Zero);Pump(150);
             Check("select B",app.target!=null && app.target.H==b);
+            Check("Y activation is silent",testNotices==beforeY);
+            Check("Y marked on menu",app.choose.Checked && app.choose.Text.StartsWith("Alt + Y")
+                && app.choose.Text.Contains("Ocultar al minimizar · Navegador"));
             testForeground=a;
             PostMessage(app.Handle,0x312,new IntPtr(1),IntPtr.Zero);Pump(350);
             Check("J hides focused A, not selected B",!IsWindowVisible(a) && IsWindowVisible(b) && app.hidden.Count==1);
@@ -173,8 +188,12 @@ partial class Ventanas {
             ShowWindowAsync(a,6);Pump(550);
             Check("minimize other",IsWindowVisible(a)&&IsIconic(a)&&app.hidden.Count==0);
             testForeground=b;
+            beforeY=testNotices;
             app.ActionFor(2);
             Check("Y releases B",app.target==null);
+            Check("Y deactivation is silent",testNotices==beforeY);
+            Check("Y cleared on menu",!app.choose.Checked && app.choose.Text.StartsWith("Alt + Y")
+                && app.choose.Text.EndsWith("Ocultar al minimizar"));
             ShowWindowAsync(b,6);Pump(600);
             Check("B stays minimized when released",IsIconic(b)&&IsWindowVisible(b));
             ShowWindowAsync(b,9);Pump(400);
@@ -186,6 +205,7 @@ partial class Ventanas {
             Check("auto restore",IsWindowVisible(b)&&!IsIconic(b));
             testForeground=a;app.ActionFor(2);
             Check("Y transfers to A",app.target!=null && app.target.H==a);
+            Check("Y minimize and transfer are silent",testNotices==beforeY);
             ShowWindowAsync(b,6);Pump(600);
             Check("B stays visible after switching",IsWindowVisible(b)&&IsIconic(b));
             ShowWindowAsync(b,9);Pump(450);

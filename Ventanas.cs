@@ -10,7 +10,7 @@ using System.Security.Principal;
 
 [assembly: AssemblyTitle("VR · Ventanas rápidas")]
 [assembly: AssemblyDescription("Ocultar y recuperar ventanas de Chrome, Edge y Firefox durante esta sesión")]
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
 
 partial class Ventanas : Form {
     const string Title = "VR · Ventanas rápidas";
@@ -49,8 +49,8 @@ partial class Ventanas : Form {
     readonly List<Entry> hidden=new List<Entry>();
     Entry target;
     bool wasMinimized;
-    readonly ToolStripMenuItem choose=new ToolStripMenuItem("Ocultar al minimizar");
-    readonly ToolStripMenuItem manual=new ToolStripMenuItem("Ocultar una ventana…");
+    readonly ToolStripMenuItem choose=new ToolStripMenuItem();
+    readonly ToolStripMenuItem manual=new ToolStripMenuItem();
     readonly ToolStripMenuItem release=new ToolStripMenuItem("Volver a minimizar normalmente");
     readonly NotifyIcon tray=new NotifyIcon();
     readonly Timer timer=new Timer();
@@ -64,6 +64,18 @@ partial class Ventanas : Form {
     const uint HotkeyModifiers=0x4001; // MOD_NOREPEAT | MOD_ALT
     readonly ToolStripMenuItem[] commands=new ToolStripMenuItem[KeysList.Length];
     static string Shortcut(int index) {return "Alt + "+KeysList[index];}
+    // En los elementos con submenú, Windows Forms puede omitir la columna de atajos.
+    // Cada fila lleva las teclas en el texto visible y accesible del propio menú.
+    void UpdateCommandLabels(){
+        string automatic="Ocultar al minimizar";
+        if(target!=null)automatic+=" · "+BrowserName(target.Pid);
+        string[] actions={"Ocultar ventana activa","Recuperar última ventana",automatic};
+        for(int i=0;i<commands.Length;i++){
+            string state=ids.Contains(i+1)?"":" (atajo no disponible)";
+            commands[i].Text=Shortcut(i)+(i==0?"     ":"    ")+actions[i]+state;
+        }
+        choose.Checked=target!=null;
+    }
     static bool Browser(IntPtr h,out int pid){
         pid=0;
         if(h==IntPtr.Zero || GetWindow(h,4)!=IntPtr.Zero) return false;
@@ -111,20 +123,15 @@ partial class Ventanas : Form {
     }
     void ChooseWindow(IntPtr h){
         int pid;
-        RefreshList();
+        // El estado de Alt + Y se muestra en el menú y en el texto del icono.
         if(TargetValid() && h==target.H){
             ReleaseTarget();
-            Tell("Esta ventana volverá a minimizarse normalmente.");
             return;
         }
-        if(!IsWindowVisible(h) || !Browser(h,out pid)){
-            Tell("Selecciona la ventana de Chrome, Edge o Firefox que quieres ocultar al minimizar y pulsa Alt + Y.");
-            return;
-        }
+        if(!IsWindowVisible(h) || !Browser(h,out pid))return;
         target=new Entry{H=h,Pid=pid};
         wasMinimized=IsIconic(h);
         Status();
-        Tell("Solo esta ventana de "+BrowserName(pid)+" se ocultará al minimizar. Repite Alt + Y en ella para desactivarlo.");
     }
     void PopulateChoices(){
         ClearChoices();
@@ -167,7 +174,7 @@ partial class Ventanas : Form {
     }
     string Diagnostics(){
         var sb=new StringBuilder();
-        sb.AppendLine("VR 1.5 · Windows "+Environment.OSVersion.Version);
+        sb.AppendLine("VR 1.6 · Windows "+Environment.OSVersion.Version);
         string token="Sin determinar";
         try{
             using(var user=WindowsIdentity.GetCurrent()){
@@ -193,6 +200,7 @@ partial class Ventanas : Form {
     }
     void Tell(string message){
 #if TEST
+        testNotices++;
         Console.WriteLine(message);
         return;
 #else
@@ -204,7 +212,7 @@ partial class Ventanas : Form {
         string scope=target==null?"Minimizado normal":"Al minimizar · "+BrowserName(target.Pid);
         tray.Text="VR · "+scope+" · "+hidden.Count+" ocultas";
         release.Visible=target!=null;
-        choose.Text=target==null?"Ocultar al minimizar":"Ocultar al minimizar · "+BrowserName(target.Pid);
+        UpdateCommandLabels();
     }
     void HideOne(IntPtr h){
         if(hidden.Exists(e=>e.H==h))return;
@@ -277,6 +285,7 @@ partial class Ventanas : Form {
     void ActionFor(int index){
         if(stopping)return;
         IntPtr current=GetForegroundWindow();
+        if(index==2){ChooseWindow(current);return;}
         RefreshList();
         switch(index){
             case 0: HideOne(current); break;
@@ -284,7 +293,6 @@ partial class Ventanas : Form {
                 if(hidden.Count==0) Tell("No hay ventanas ocultas.");
                 else ShowOne(hidden[hidden.Count-1],true);
                 break;
-            case 2: ChooseWindow(current); break;
         }
     }
     protected override void WndProc(ref Message msg){
@@ -357,12 +365,11 @@ partial class Ventanas : Form {
             if(ids.Contains(i+1))continue;
             if(TryRegister(i)){
                 ids.Add(i+1);
-                commands[i].ShortcutKeyDisplayString=Shortcut(i);
             } else {
-                commands[i].ShortcutKeyDisplayString=Shortcut(i)+" (no disponible)";
                 unavailable.Add(Shortcut(i));
             }
         }
+        UpdateCommandLabels();
         return unavailable;
     }
     void UnregisterCommands(){
@@ -381,19 +388,20 @@ partial class Ventanas : Form {
         tray.Icon=Icon;
         ContextMenuStrip menu=new ContextMenuStrip();
         count.Enabled=false;
-        menu.Items.Add(count);
-        menu.Items.Add(new ToolStripSeparator());
         commands[0]=manual;
-        commands[1]=new ToolStripMenuItem("Recuperar la última",null,delegate{ActionFor(1);});
+        commands[1]=new ToolStripMenuItem();
+        commands[1].Click+=delegate{ActionFor(1);};
         commands[2]=choose;
-        menu.Items.Add(manual);
-        menu.Items.Add(commands[1]);
-        menu.Items.Add(choose);
+        foreach(var command in commands){
+            command.ShowShortcutKeys=false;
+            menu.Items.Add(command);
+        }
         menu.Items.Add(release);
         release.Click+=delegate{ReleaseTarget();};
         menu.Opening+=delegate{OpenMenu();};
         menu.Closed+=delegate{if(IsHandleCreated && !IsDisposed)BeginInvoke((MethodInvoker)delegate{if(!menu.Visible)ClearChoices();});};
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(count);
         menu.Items.Add("Comprobar compatibilidad…",null,delegate{
             MessageBox.Show(Diagnostics(),Title,MessageBoxButtons.OK,MessageBoxIcon.Information);
         });
